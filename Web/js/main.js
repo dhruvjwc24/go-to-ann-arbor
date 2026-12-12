@@ -3462,6 +3462,8 @@ async function initApp() {
     respawn: paintRespawn,
     notice: (text, secs) => showNotice(text, secs)
   });
+  // (its guns, shots and splats move: their matrices are brought up to date with the rest each frame)
+  dynamicRoots.push(paintball.root);
   function setPaintball(on) {
     if (on === split.paint) return;
     split.paint = on;
@@ -3474,17 +3476,39 @@ async function initApp() {
       if (QUALITY.shadows && !split.warmed) { split.warmed = true; warmSplit(); }
       showSplit(true);
       split.second.cs.setCameraPreset('chase', true);
+      // each player's map shows them in blue and the other in red (paint-markers.js, city-map.js)
+      mapSystem.paintPlayers = [controllerManager, split.second.cm];
       paintball.start();
     } else {
       paintball.stop();
+      setPaintMap(0, false);
+      setPaintMap(1, false);
+      mapSystem.paintPlayers = null;
       showNotice('Paintball off', 2);
     }
     log(`[paintball] ${on ? 'on' : 'off'}`);
   }
+  // A player's map in paintball mode: their radar grown over most of their half and zoomed out (city-map.js `big`), V
+  // for the left player and M for the right, the same key again to close it. The game goes on while it's open.
+  function paintRadar(i) {
+    if (i === 0) return { r: mapSystem, el: document.getElementById('minimap-card') };
+    const r = (mapSystem.radars || []).find((x) => x.controllerManager === split.second?.cm);
+    return { r, el: r?.miniCanvas.closest('.radar') };
+  }
+  function setPaintMap(i, on) {
+    const { r, el } = paintRadar(i);
+    if (!r) return;
+    r.big = on;
+    el?.classList.toggle('paint-big', on);
+  }
   // the left player's keys that mean something else in paintball mode (true: taken here, not the normal game's)
   function paintballKey(e) {
-    // (V is the helicopter's down here, controllers.js, not the camera's next)
-    if (P2_CODES.has(e.code) || e.code.startsWith('Arrow') || e.code === 'KeyV') return true;
+    if (e.code === 'KeyV' || e.code === 'KeyM') {
+      const i = e.code === 'KeyV' ? 0 : 1;
+      setPaintMap(i, !paintRadar(i).r?.big);
+      return true;
+    }
+    if (P2_CODES.has(e.code) || e.code.startsWith('Arrow')) return true;
     if (e.code === 'KeyE' || e.code === 'KeyR') { paintTravel(e.code === 'KeyE' ? -1 : 1); return true; }
     if (e.code === 'KeyQ') {
       const i = FOLLOW_CAMERAS.indexOf(cameraSystem.activePresetId);

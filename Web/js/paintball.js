@@ -4,7 +4,7 @@
 // keyboard-pad.js), and a Shift held through getting in or out does nothing until it's let go and pressed again. Aiming is only turning: a shot flies the way the player (or what they're in) faces, nudged up or
 // down onto the other player when they're roughly ahead, so a roof or a helicopter isn't out of reach. Shots stop at
 // buildings and the ground. Each player has five lives; a hit costs the one hit a life, and both start again on foot
-// somewhere in central campus, apart and facing each other. The last life lost ends the round: the other wins, and a
+// together at one spot somewhere in central campus, side by side and facing the same way. The last life lost ends the round: the other wins, and a
 // new round starts with five each. Carrying the gun stops nothing else: getting in and out, driving and flying go on.
 import * as THREE from 'three/webgpu';
 
@@ -20,7 +20,7 @@ const AIM_CONE = 0.45; // rad either side of facing where the shot is nudged up 
 const AIM_RANGE = 140; // m
 // central campus round the Diag (city-config.js TELEPORT_LOCATIONS.diag), and how far from it a player may land
 const CAMPUS = { x: 842, z: 300, r: 110 };
-const APART = [40, 80];
+const BESIDE = 1; // m either side of the spawn spot: the two stand 2 m apart
 const COLORS = [0xffcb05, 0x3d8bff]; // maize for the left player, blue for the right
 // each way of getting around as a target: its radius and height, and how high a shot leaves it
 const BODY = {
@@ -60,7 +60,13 @@ export class Paintball {
     this.pending = 0;
     this.shots = [];
     this.splats = [];
-    this.guns = COLORS.map((c) => { const g = makeGun(c); g.visible = false; scene.add(g); return g; });
+    // Everything paintball draws hangs off one group, which main.js adds to the moving parts whose matrices it updates
+    // each frame (`dynamicRoots`): the city's scene doesn't update matrices on its own (matrixWorldAutoUpdate false),
+    // so anything added straight to it stayed where it was made and was never seen
+    this.root = new THREE.Group();
+    this.root.name = 'Paintball';
+    scene.add(this.root);
+    this.guns = COLORS.map((c) => { const g = makeGun(c); g.visible = false; this.root.add(g); return g; });
     this.ballGeo = new THREE.SphereGeometry(0.085, 10, 8);
     this.ballMats = COLORS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
     this.splatGeo = new THREE.SphereGeometry(0.32, 12, 6);
@@ -118,31 +124,25 @@ export class Paintball {
     });
   }
 
-  // a spot in central campus a player can stand: on the ground, clear of buildings
-  freeSpot(cm, near = null) {
+  // a spot in central campus where both players can stand side by side: on the ground, clear of buildings
+  freeSpot(cm) {
     for (let tries = 0; tries < 60; tries++) {
-      let x, z;
-      if (near) {
-        const a = Math.random() * Math.PI * 2, d = APART[0] + Math.random() * (APART[1] - APART[0]);
-        x = near.x + Math.sin(a) * d; z = near.z + Math.cos(a) * d;
-        if (Math.hypot(x - CAMPUS.x, z - CAMPUS.z) > CAMPUS.r + APART[1]) continue;
-      } else {
-        const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * CAMPUS.r;
-        x = CAMPUS.x + Math.sin(a) * d; z = CAMPUS.z + Math.cos(a) * d;
-      }
-      if (!cm.clearAt(x, z, 1.5)) continue;
+      const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * CAMPUS.r;
+      const x = CAMPUS.x + Math.sin(a) * d, z = CAMPUS.z + Math.cos(a) * d;
+      if (!cm.clearAt(x, z, BESIDE + 1.5)) continue;
       return { x, z };
     }
-    return near ? { x: near.x + APART[0], z: near.z } : { x: CAMPUS.x, z: CAMPUS.z };
+    return { x: CAMPUS.x, z: CAMPUS.z };
   }
 
+  // both at the same spot, side by side (the left player on the left), facing the same way
   respawnBoth() {
-    const [a, b] = this.players();
-    if (!a || !b) return;
-    const p = this.freeSpot(a.cm), q = this.freeSpot(b.cm, p);
-    // facing each other
-    this.respawn(0, p.x, p.z, Math.atan2(q.x - p.x, q.z - p.z));
-    this.respawn(1, q.x, q.z, Math.atan2(p.x - q.x, p.z - q.z));
+    const [a] = this.players();
+    if (!a) return;
+    const p = this.freeSpot(a.cm), h = Math.random() * Math.PI * 2;
+    const rx = -Math.cos(h) * BESIDE, rz = Math.sin(h) * BESIDE; // (to the right of facing h)
+    this.respawn(0, p.x - rx, p.z - rz, h);
+    this.respawn(1, p.x + rx, p.z + rz, h);
     this.safe = SAFE_AFTER;
   }
 
@@ -165,7 +165,7 @@ export class Paintball {
     }
     const mesh = new THREE.Mesh(this.ballGeo, this.ballMats[i]);
     mesh.position.set(x, y, z);
-    this.scene.add(mesh);
+    this.root.add(mesh);
     this.shots.push({ owner: i, x, y, z, vx: fx * SPEED, vy, vz: fz * SPEED, age: 0, mesh });
   }
 
@@ -173,7 +173,7 @@ export class Paintball {
     const mesh = new THREE.Mesh(this.splatGeo, this.splatMats[i]);
     mesh.position.set(x, y, z);
     mesh.scale.set(1, 0.35, 1);
-    this.scene.add(mesh);
+    this.root.add(mesh);
     this.splats.push({ mesh, age: 0 });
     if (this.splats.length > 40) this.splats.shift().mesh.removeFromParent();
   }
@@ -242,7 +242,7 @@ export class Paintball {
         const cm = players[s.owner].cm;
         const ground = cm.getGroundHeight(s.x, s.z, 'person');
         if (s.y < ground) { this.splat(s.owner, s.x, ground + 0.02, s.z); gone = true; break; }
-        if (cm.solidAt(s.x, s.y, s.z)) { this.splat(s.owner, s.x, s.y, s.z); gone = true; break; }
+        if (cm.shotStopsAt(s.x, s.y, s.z)) { this.splat(s.owner, s.x, s.y, s.z); gone = true; break; }
       }
       if (gone || s.age > LIFE) { s.mesh.removeFromParent(); this.shots.splice(k, 1); continue; }
       s.mesh.position.set(s.x, s.y, s.z);
@@ -256,7 +256,7 @@ export class Paintball {
 
   dispose() {
     this.stop();
-    for (const g of this.guns) g.removeFromParent();
+    this.root.removeFromParent();
     for (const el of this.hud) el.remove();
     window.removeEventListener('keydown', this._down, true);
     window.removeEventListener('keyup', this._up, true);

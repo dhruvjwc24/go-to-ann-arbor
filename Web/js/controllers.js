@@ -637,10 +637,10 @@ class ThirdPersonControllerManager {
       boost: ['ShiftLeft', 'ShiftRight']
     };
     // Paintball mode (main.js, paintball.js): the keyboard's right side is the second player's (keyboard-pad.js), so the
-    // first keeps WASD alone, C to jump (and the helicopter's up), V the helicopter's down, and no boost. Left Shift
+    // first keeps WASD alone, C to jump (and the helicopter's up), X the helicopter's down (so no look back), and no boost (V opens their map: main.js). Left Shift
     // shoots on foot (paintball.js) and is the handbrake (the bike's brake) in a car or on a bike, where C does nothing
     const paintBindings = {
-      forward: ['KeyW'], backward: ['KeyS'], left: ['KeyA'], right: ['KeyD'], up: ['KeyC', 'ShiftLeft'], down: ['KeyV'], lookBack: ['KeyX'], boost: []
+      forward: ['KeyW'], backward: ['KeyS'], left: ['KeyA'], right: ['KeyD'], up: ['KeyC', 'ShiftLeft'], down: ['KeyX'], lookBack: [], boost: []
     };
     const paintCodes = (action) => action !== 'up' ? paintBindings[action]
       : this.activeMode === 'car' || this.activeMode === 'cyclist' ? ['ShiftLeft'] : ['KeyC'];
@@ -691,8 +691,9 @@ class ThirdPersonControllerManager {
   }
 
   // Paintball (paintball.js): whether a point is inside something solid (a building, a wall, a parked car), where a
-  // shot stops
-  solidAt(x, y, z) {
+  // shot stops. (Not solidAt: that's the cameras' test, further down, and a second method of the same name would
+  // replace one of them.)
+  shotStopsAt(x, y, z) {
     const dot = this._dotBody ??= { bottom: 0, top: 0.05, extX: 0.05, extZ: 0.05, radius: 0.05 };
     for (const c of this.nearColliders(x, z, 0.5)) if (buildingContact(c, x, y, z, dot)) return true;
     return false;
